@@ -601,6 +601,53 @@ test('the reaper releases only what is still counted after a pending deposit lap
   assert.ok(r.logs.some((l) => l.includes('330000 micro-USDC of door capital released')), r.logs.join('\n'));
 });
 
+test('the reaper does not free capital a deposit landed into during the pending check', async () => {
+  const { reg } = registry();
+  const f = fakeChannels();
+  const id = withRecord(reg, 'a', 1, 0);
+  const c = f.open(id, 500_000n, 70_000n);
+  // The host refunded 430000 (still counted as locked), so the allocator allowed the next
+  // 500000 deposit while locked < deposit: signing booked it, locked 930000. The reaper's
+  // loop reads the channel before it lands (balance 70000, all owed, so empty), then the
+  // deposit lands before the pending check's resync read, which clears it and answers
+  // "nothing pending" — landing does not move the book, so locked is still 930000 while
+  // 500000 of door funds now sits in the channel. Releasing on the loop's stale `empty`
+  // would undercount the host by a whole deposit.
+  const locked = new Map([[id, 930_000n]]);
+  f.state.get(c)!.balance = 70_000n;
+  f.payer.depositPending = async () => {
+    f.state.get(c)!.balance = 570_000n;
+    return false;
+  };
+  f.clock.t = T0 + 8 * DAY;
+  const r = reaperFor(reg, f, new Map([[id, f.clock.t - 60_000]]), locked);
+  await r.run();
+  assert.deepEqual(f.writes, [], 'nothing is withdrawn from a listed host');
+  assert.equal(locked.get(id), 930_000n, 'nothing is released the round a deposit lands; the 500000 in the channel stays counted');
+});
+
+test('the reaper releases no more than was counted before the pending check', async () => {
+  const { reg } = registry();
+  const f = fakeChannels();
+  const id = withRecord(reg, 'a', 1, 0);
+  const c = f.open(id, 500_000n, 70_000n);
+  const locked = new Map([[id, 430_000n]]);
+  f.state.get(c)!.balance = 70_000n;
+  // A new lease signs its 500000 deposit while the reaper is re-verifying the channel
+  // after the pending check: signing books it (locked 930000) before it lands, so the
+  // chain still reads empty. Only the 430000 counted before the check may be released.
+  const state = f.chain.state;
+  let reads = 0;
+  f.chain.state = async (channelId) => {
+    if (++reads === 2) locked.set(id, 930_000n);
+    return state(channelId);
+  };
+  f.clock.t = T0 + 8 * DAY;
+  const r = reaperFor(reg, f, new Map([[id, f.clock.t - 60_000]]), locked);
+  await r.run();
+  assert.equal(locked.get(id), 500_000n, 'the deposit signed mid-round stays counted');
+});
+
 test('startChannelReaper runs a round at once and stops', async () => {
   const { reg } = registry();
   const f = fakeChannels();

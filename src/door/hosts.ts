@@ -496,7 +496,11 @@ export function leasesTicking(leases: DoorLease[], hostId: string, now: number):
  * `capital.locked` counts for it is released: that money is back in the door's wallet, and counting it still
  * would refuse the host's next deposit as over its capital cap. A host that is not due keeps its counted capital
  * while a deposit the door signed has not landed yet: the chain can read empty before it lands, and releasing then
- * would undercount the host once it does (or subtract it a second time if it lapses). A channel that is not the one the host's pinned config names (an old config's) is withdrawn
+ * would undercount the host once it does (or subtract it a second time if it lapses). The same holds for a deposit
+ * that lands during the round, after the loop read its channel empty but before the pending check clears it, so a
+ * non-due host's channels are read again after that check and nothing is released unless they still hold nothing of
+ * the door's; and no more is released than was counted before the check, so a deposit signed mid-round stays counted.
+ * A channel that is not the one the host's pinned config names (an old config's) is withdrawn
  * the same way even while its host is active, and what its withdrawal brings back is released as it lands. A
  * channel the reaper asked to withdraw is marked (the door pays nothing through it) until its withdrawal is
  * finalized and its record resynced. The door's record of a channel follows the chain after its balance moved. A channel id kept
@@ -576,20 +580,43 @@ export async function reapChannels(d: ReaperDeps): Promise<void> {
     // amount is already in `locked`: releasing now would undercount the host when it lands. If whether
     // one is pending cannot be told, keep the capital counted and look again next round. The check can
     // itself move the book (a deposit found lapsed is subtracted by onDepositLapsed), so `locked` is
-    // read again after it: only what is still counted is released.
+    // read again after it: only what is still counted is released. A deposit that lands during the
+    // round is the mirror case: the loop read its channel empty, then it lands and the pending check
+    // clears it and answers "nothing pending" without moving the book, so the loop's `empty` is stale.
+    // The channels are therefore read again after the check, and nothing is released unless they
+    // still hold nothing of the door's. The release is also capped at what was counted before the
+    // check: a deposit signed while the round runs is booked at signing, before it lands, and must
+    // stay counted however the re-reads interleave with it.
     let pending = false;
+    let release = locked;
     if (!due && empty && locked > 0n) {
+      const counted = locked;
       try {
         pending = await d.payer.depositPending(r.hostId);
       } catch (e) {
         pending = true;
         d.log(`host ${r.url}: deposit pending check failed, capital kept counted: ${errorReason(e)}`);
       }
+      if (!pending) {
+        try {
+          const fresh = await d.payer.channels(r.hostId);
+          const known = new Set(channels.map((c) => c.channelId));
+          if (fresh.length !== channels.length || fresh.some((c) => !known.has(c.channelId))) empty = false;
+          for (const c of fresh) {
+            const s = await d.chain.state(c.channelId);
+            if (s.balance - bigMax(s.totalClaimed, c.charged) > 0n || s.withdrawInitiatedAt > 0) empty = false;
+          }
+        } catch (e) {
+          empty = false;
+          d.log(`host ${r.url}: channels could not be re-read after the deposit pending check, capital kept counted: ${errorReason(e)}`);
+        }
+      }
       locked = d.capital.locked(r.hostId);
+      release = locked < counted ? locked : counted;
     }
-    if (empty && locked > 0n && !pending) {
-      d.capital.withdrawn(r.hostId, locked);
-      d.log(`host ${r.url}: channels empty, ${locked} micro-USDC of door capital released`);
+    if (empty && release > 0n && !pending) {
+      d.capital.withdrawn(r.hostId, release);
+      d.log(`host ${r.url}: channels empty, ${release} micro-USDC of door capital released`);
     }
   }
 }
