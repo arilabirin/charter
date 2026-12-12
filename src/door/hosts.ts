@@ -449,6 +449,8 @@ export interface ReaperDeps {
     withdrawing(hostId: string): Promise<string[]>;
     markWithdrawing(hostId: string, channelId: string): Promise<void>;
     clearWithdrawing(hostId: string, channelId: string): Promise<void>;
+    /** A deposit the door signed for this host has not landed yet: its amount is already counted in capital. */
+    depositPending(hostId: string): Promise<boolean>;
   };
   chain: ChannelChain;
   capital: Pick<CapitalBook, 'locked' | 'withdrawn'>;
@@ -492,7 +494,9 @@ export function leasesTicking(leases: DoorLease[], hostId: string, now: number):
  * host holds nothing of the door's (withdrawn, or refunded by the host itself after a quiet week — a listed host
  * whose lease paid several ticks ahead, or whose probes found it full, is refunded the same way), what
  * `capital.locked` counts for it is released: that money is back in the door's wallet, and counting it still
- * would refuse the host's next deposit as over its capital cap. A channel that is not the one the host's pinned config names (an old config's) is withdrawn
+ * would refuse the host's next deposit as over its capital cap. A host that is not due keeps its counted capital
+ * while a deposit the door signed has not landed yet: the chain can read empty before it lands, and releasing then
+ * would undercount the host once it does (or subtract it a second time if it lapses). A channel that is not the one the host's pinned config names (an old config's) is withdrawn
  * the same way even while its host is active, and what its withdrawal brings back is released as it lands. A
  * channel the reaper asked to withdraw is marked (the door pays nothing through it) until its withdrawal is
  * finalized and its record resynced. The door's record of a channel follows the chain after its balance moved. A channel id kept
@@ -567,8 +571,23 @@ export async function reapChannels(d: ReaperDeps): Promise<void> {
         d.log(`channel ${c.channelId} of host ${r.url}: ${errorReason(e)}`);
       }
     }
-    const locked = d.capital.locked(r.hostId);
-    if (empty && locked > 0n) {
+    let locked = d.capital.locked(r.hostId);
+    // A non-due host may have a signed deposit still landing that the chain does not show yet, and its
+    // amount is already in `locked`: releasing now would undercount the host when it lands. If whether
+    // one is pending cannot be told, keep the capital counted and look again next round. The check can
+    // itself move the book (a deposit found lapsed is subtracted by onDepositLapsed), so `locked` is
+    // read again after it: only what is still counted is released.
+    let pending = false;
+    if (!due && empty && locked > 0n) {
+      try {
+        pending = await d.payer.depositPending(r.hostId);
+      } catch (e) {
+        pending = true;
+        d.log(`host ${r.url}: deposit pending check failed, capital kept counted: ${errorReason(e)}`);
+      }
+      locked = d.capital.locked(r.hostId);
+    }
+    if (empty && locked > 0n && !pending) {
       d.capital.withdrawn(r.hostId, locked);
       d.log(`host ${r.url}: channels empty, ${locked} micro-USDC of door capital released`);
     }
