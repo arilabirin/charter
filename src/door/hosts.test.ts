@@ -537,6 +537,24 @@ test('the reaper frees an idle host\'s capital once the host refunded its channe
   assert.equal(locked.get(id), 0n);
 });
 
+test('the reaper frees a listed host\'s capital once the host refunded its channel itself', async () => {
+  const { reg } = registry();
+  const f = fakeChannels();
+  const id = withRecord(reg, 'a', 1, 0);
+  const c = f.open(id, 500_000n, 70_000n);
+  const locked = new Map([[id, 430_000n]]);
+  // The host refunded the unspent 430000 back to the door after a quiet week (a lease that paid
+  // several ticks ahead, or probes that found the host full): the channel holds only what its
+  // vouchers owe. The host is listed and its last lease is recent, so it is not due a withdrawal,
+  // but the refunded capital is back in the door's wallet and must not stay counted as locked.
+  f.state.get(c)!.balance = 70_000n;
+  f.clock.t = T0 + 8 * DAY;
+  const r = reaperFor(reg, f, new Map([[id, f.clock.t - 60_000]]), locked);
+  await r.run();
+  assert.deepEqual(f.writes, [], 'nothing left to withdraw');
+  assert.equal(locked.get(id), 0n, 'the refunded capital is free for the next deposit');
+});
+
 test('startChannelReaper runs a round at once and stops', async () => {
   const { reg } = registry();
   const f = fakeChannels();

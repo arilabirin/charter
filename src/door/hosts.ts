@@ -489,8 +489,10 @@ export function leasesTicking(leases: DoorLease[], hostId: string, now: number):
  * long since its last tick. Every channel: a withdrawal past its delay is finalized, whatever the host's
  * state. A due host's channel with funds the door does not owe the host (balance less the larger of claimed and
  * the door's own charged amount) and no withdrawal pending gets one asked for those funds. Once every channel of a
- * due host holds nothing of the door's (withdrawn, or refunded by the host itself), what `capital.locked` counts
- * for it is released. A channel that is not the one the host's pinned config names (an old config's) is withdrawn
+ * host holds nothing of the door's (withdrawn, or refunded by the host itself after a quiet week — a listed host
+ * whose lease paid several ticks ahead, or whose probes found it full, is refunded the same way), what
+ * `capital.locked` counts for it is released: that money is back in the door's wallet, and counting it still
+ * would refuse the host's next deposit as over its capital cap. A channel that is not the one the host's pinned config names (an old config's) is withdrawn
  * the same way even while its host is active, and what its withdrawal brings back is released as it lands. A
  * channel the reaper asked to withdraw is marked (the door pays nothing through it) until its withdrawal is
  * finalized and its record resynced. The door's record of a channel follows the chain after its balance moved. A channel id kept
@@ -566,7 +568,7 @@ export async function reapChannels(d: ReaperDeps): Promise<void> {
       }
     }
     const locked = d.capital.locked(r.hostId);
-    if (due && empty && locked > 0n) {
+    if (empty && locked > 0n) {
       d.capital.withdrawn(r.hostId, locked);
       d.log(`host ${r.url}: channels empty, ${locked} micro-USDC of door capital released`);
     }
