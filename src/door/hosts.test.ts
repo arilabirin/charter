@@ -648,6 +648,33 @@ test('the reaper releases no more than was counted before the pending check', as
   assert.equal(locked.get(id), 500_000n, 'the deposit signed mid-round stays counted');
 });
 
+test('the reaper keeps an idle-but-ticking host\'s capital counted while a deposit is pending, then frees it', async () => {
+  const { reg } = registry();
+  const f = fakeChannels();
+  const id = withRecord(reg, 'ahead', 1, 0);
+  const c = f.open(id, 500_000n, 70_000n);
+  const locked = new Map([[id, 430_000n]]);
+  // The host refunded the unspent 430000 itself, so on chain the channel holds only what
+  // its vouchers owe and reads empty. Its last lease is 8 days old, but that lease paid
+  // ahead and still ticks on its paid time, so the host is not due a withdrawal — the
+  // non-due release path is the only one that can free the refunded capital. The door
+  // has signed the next deposit and it has not landed yet: releasing the counted capital
+  // now would undercount the host once that deposit lands.
+  f.state.get(c)!.balance = 70_000n;
+  f.pendingDeposits.add(id);
+  f.clock.t = T0 + 8 * DAY;
+  const r = reaperFor(reg, f, new Map([[id, T0]]), locked, new Set([id]));
+  await r.run();
+  assert.deepEqual(f.writes, [], 'a ticking lease keeps its channel, however long since its last tick');
+  assert.equal(locked.get(id), 430_000n, 'capital stays counted while the signed deposit is in flight');
+  // Once nothing is pending, the refunded capital is released even though the lease
+  // still ticks: the money is back in the door\'s wallet, not in the channel.
+  f.pendingDeposits.delete(id);
+  await r.run();
+  assert.deepEqual(f.writes, [], 'still nothing to withdraw from a ticking host');
+  assert.equal(locked.get(id), 0n, 'the refunded capital is free once no deposit is pending');
+});
+
 test('startChannelReaper runs a round at once and stops', async () => {
   const { reg } = registry();
   const f = fakeChannels();
