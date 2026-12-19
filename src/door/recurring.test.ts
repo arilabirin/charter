@@ -188,6 +188,12 @@ test('proofReused compares a tx, an address without its query, and a report with
   assert.equal(proofReused(live, { report: ' one two\n' }), true);
   assert.equal(proofReused(live, { url: 'https://h1.x.test/log.json?week=2' }), true);
   assert.equal(proofReused(live, { url: 'https://h1.x.test/week-2.json' }), false);
+  // The home's site decodes each path name and serves a folder's index.html (src/host/site.ts
+  // namesOf), so these respellings reach the same file already claimed.
+  assert.equal(proofReused(live, { url: 'https://h1.x.test/%6cog.json' }), true);
+  assert.equal(proofReused(live, { url: 'https://h1.x.test/log%2ejson' }), true);
+  assert.equal(proofReused([{ url: 'https://h1.x.test/week/' }] as BountyClaim[], { url: 'https://h1.x.test/week/index.html' }), true);
+  assert.equal(proofReused(live, { url: 'https://h1.x.test/log.json/' }), false);
   assert.equal(proofReused(live, { txHash: hash(1) }), true);
   assert.equal(proofReused(live, { report: 'three' }), false);
 });

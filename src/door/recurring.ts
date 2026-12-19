@@ -176,7 +176,18 @@ export function recurringRefusal(
 const plain = (report: string): string => report.trim().replace(/\s+/g, ' ').toLowerCase();
 const place = (url: string): string => {
   const u = new URL(url);
-  return u.origin + u.pathname;
+  // Compare the names the home's site serves, not their spelling: it decodes each path name and
+  // answers a folder with its index.html (src/host/site.ts namesOf), so %6cog.json is the
+  // log.json already claimed and /week/ is /week/index.html. A name that does not decode is kept.
+  const names = u.pathname.split('/').map((n) => {
+    try {
+      return decodeURIComponent(n);
+    } catch {
+      return n;
+    }
+  });
+  if (names.at(-1) === '') names[names.length - 1] = 'index.html';
+  return u.origin + names.join('/');
 };
 
 /** Whether one of `claims` already used this transaction, web address (its query aside) or report (its spacing and case aside). */
