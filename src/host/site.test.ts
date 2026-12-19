@@ -81,6 +81,28 @@ test('siteReader: one copy serves every request until it is old, and requests at
   assert.deepEqual(asked, ['l1', 'l1', 'l2'], 'another lease is another copy');
 });
 
+test('siteReader: a copy still being read is shared however long it takes, and its age runs from when it lands', async () => {
+  let now = 0;
+  let land!: (tar: Buffer) => void;
+  const asked: string[] = [];
+  const read = siteReader({
+    now: () => now,
+    ttlMs: 100,
+    copy: (id) => (asked.push(id), asked.length === 1 ? new Promise<Buffer>((r) => (land = r)) : Promise.resolve(archive({ a: String(asked.length) }))),
+  });
+  const first = read('l1');
+  now = 150; // past the ttl, but the first copy has not landed: no second docker cp
+  const second = read('l1');
+  assert.deepEqual(asked, ['l1']);
+  land(archive({ a: '1' }));
+  assert.equal(await first, await second);
+  now = 249; // 99 after it landed
+  await read('l1');
+  assert.deepEqual(asked, ['l1']);
+  now = 251;
+  assert.deepEqual(files((await read('l1')) as Site), { a: '2' });
+});
+
 test('siteReader: a failed copy is not kept', async () => {
   let n = 0;
   const read = siteReader({ now: () => 0, copy: async () => { if (n++ === 0) throw new Error('docker'); return 'none' as const; } });

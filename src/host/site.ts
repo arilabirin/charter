@@ -99,11 +99,16 @@ export function siteReader(d: {
     const have = kept.get(leaseId);
     if (have && now - have.at <= (d.ttlMs ?? SITE_TTL_MS)) return have.site;
     const site = d.copy(leaseId).then((c) => (typeof c === 'string' ? c : parseSite(c)));
-    const mine = { at: now, site };
+    // A copy still being read is shared however long it takes (docker cp may run past the ttl):
+    // its age runs from when it lands, not from when it started.
+    const mine = { at: Number.POSITIVE_INFINITY, site };
     kept.set(leaseId, mine);
-    site.catch(() => {
-      if (kept.get(leaseId) === mine) kept.delete(leaseId);
-    });
+    site.then(
+      () => (mine.at = d.now()),
+      () => {
+        if (kept.get(leaseId) === mine) kept.delete(leaseId);
+      },
+    );
     return site;
   };
 }
