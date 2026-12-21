@@ -80,6 +80,12 @@ export interface DoorLease {
   paidThrough?: number;
   /** The lease was asked to sleep: its host may have rescaled the paid time since, so `paidThrough` here is no guide to when it ends. */
   slept?: boolean;
+  /**
+   * Epoch ms after which the lease cannot still tick, from the newest host answer the door saw (endsBy in
+   * src/sleep.ts). Absent: unknown — a sleep was asked and not answered, or a tick was paid since — so
+   * leasesTicking falls back to ticks times the interval, twelvefold for a lease that slept.
+   */
+  endsBy?: number;
   /** How the lease went for its host, once known: told to the host registry once. */
   outcome?: LeaseOutcome;
 }
@@ -233,6 +239,8 @@ export class DoorLedger {
       l.nextIndex++;
       if (at !== undefined) l.lastTickAt = at;
       if (paidThrough !== undefined && Number.isSafeInteger(paidThrough) && paidThrough > 0) l.paidThrough = paidThrough;
+      // A tick buys time the last host answer did not count, at a rate the door cannot see from here.
+      delete l.endsBy;
     });
   }
 
@@ -475,11 +483,20 @@ export class DoorLedger {
     this.update(leaseId, (l) => void (l.stopped = true));
   }
 
-  /** The lease was asked to sleep (src/sleep.ts). */
+  /** The lease was asked to sleep (src/sleep.ts): any end bound seen before the ask no longer holds. */
   markSlept(leaseId: string): boolean {
-    if (this.leases.get(leaseId)?.slept) return false;
-    this.update(leaseId, (l) => void (l.slept = true));
-    return true;
+    const first = !this.leases.get(leaseId)?.slept;
+    this.update(leaseId, (l) => {
+      l.slept = true;
+      delete l.endsBy;
+    });
+    return first;
+  }
+
+  /** A host answer bounds when the lease can still tick until (endsBy in src/sleep.ts). */
+  noteEndsBy(leaseId: string, at: number): void {
+    if (!this.leases.has(leaseId) || !Number.isSafeInteger(at) || at <= 0) return;
+    this.update(leaseId, (l) => void (l.endsBy = at));
   }
 
   /** The mark was set for a sleep the host then refused. */

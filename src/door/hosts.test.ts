@@ -779,6 +779,16 @@ test('leasesTicking: the paid time of a lease that slept may last twelve times a
   assert.equal(leasesTicking([slept], OFFER.hostId, T0 + 10 * DAY + 10_000), false);
 });
 
+test('leasesTicking: a host answer that bounds the end beats the twelve-times tick arithmetic', () => {
+  // 720 hourly ticks paid ahead, one hour asleep, then woken: the wake answer's paidThrough ends the lease
+  // about day 31, but ticks x 12 alone would hold the channel until day 360.
+  const brief = { leaseId: 'a'.repeat(32), offerId: `${OFFER.hostId}:o1`, ticksPaidByRenter: 720, ticksPaidToHost: 720, losses: 0n, stopped: false, createdAt: T0, nextIndex: 720, hostReads: 0, offer: snapshotOffer(OFFER), lastTickAt: T0, slept: true, endsBy: T0 + 31 * DAY } satisfies DoorLease;
+  assert.equal(leasesTicking([brief], OFFER.hostId, T0 + 30 * DAY), true, 'still inside the paid time the host reported');
+  assert.equal(leasesTicking([brief], OFFER.hostId, T0 + 31 * DAY + 10_000), false, 'the reported end and its grace are over: the channel is free to withdraw');
+  const { endsBy: _unseen, ...unseen } = brief;
+  assert.equal(leasesTicking([unseen], OFFER.hostId, T0 + 31 * DAY + 10_000), true, 'no host answer seen: the twelve-times bound still holds it');
+});
+
 test('leasesTicking: a lease that paid several days ahead still ticks until its paid time runs out', () => {
   const lease = (over: Partial<DoorLease>): DoorLease => ({
     leaseId: 'a'.repeat(32), offerId: `${OFFER.hostId}:o1`, ticksPaidByRenter: 192, ticksPaidToHost: 192, losses: 0n, stopped: false,

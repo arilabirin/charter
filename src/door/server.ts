@@ -26,7 +26,7 @@ import { mountSleep } from './sleep-routes.js';
 import { CAMPAIGN_PATH, CAMPAIGN_TARGET } from './campaign.js';
 import { logRequests, type RequestSink } from './reqlog.js';
 import { MAX_TIMEOUT_SECONDS, MIN_WINDOW_SECONDS, SETTLE_MARGIN_SECONDS, isPayerFault, microToUsdc, paymentIdOf, settleReasonOf, settleTxOf, type Gate, type PaymentId, type Schemes, type TestHooks, type X402Config } from '../x402/seller.js';
-import { asleep } from '../sleep.js';
+import { asleep, endsBy } from '../sleep.js';
 import { MAX_INTERVAL_SECONDS } from '../offer.js';
 import { realGate, stubGate } from './x402.js';
 import { openApiDoc } from './openapi.js';
@@ -522,6 +522,8 @@ export function doorApp(deps: DoorDeps): express.Express {
   /** A status the host just answered: kept for reads, and what it says of the host told to the registry. */
   const seen = (id: string, lease: Lease): void => {
     statuses.set(id, { lease, at: now() });
+    const bound = endsBy(lease, now());
+    if (bound !== undefined) ledger.noteEndsBy(id, bound);
     const rec = ledger.get(id);
     // Only a lease the door paid a tick on can have run to completion; an unpaid open never credits a finish.
     if ((rec?.ticksPaidToHost ?? 0) > 0 && (lease.state === 'done' || (lease.state === 'closed' && lease.closedReason === 'max_intervals'))) outcome(id, 'finished');

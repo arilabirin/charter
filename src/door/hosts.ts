@@ -482,9 +482,12 @@ export function leasesTicking(leases: DoorLease[], hostId: string, now: number):
     if (l.offer.hostId !== hostId || l.stopped || l.lastTickAt === undefined) return false;
     const intervalMs = Math.min(l.offer.intervalSeconds, MAX_INTERVAL_SECONDS) * 1000;
     if (now - l.lastTickAt < 2 * intervalMs + TICKING_GRACE_MS) return true;
-    // Asleep, each paid interval lasts longer (src/sleep.ts).
+    // Asleep, each paid interval lasts longer (src/sleep.ts). A host answer the door saw may bound the
+    // end sooner: a lease that slept an hour of a month paid ahead ends that month, not twelve of them.
     const lasts = intervalMs * (l.slept ? SLEEP_HOURS_PER_PAID_HOUR : 1);
-    return l.ticksPaidToHost > 0 && now < Math.min(l.createdAt, l.lastTickAt) + l.ticksPaidToHost * lasts + TICKING_GRACE_MS;
+    const byTicks = Math.min(l.createdAt, l.lastTickAt) + l.ticksPaidToHost * lasts;
+    const bound = l.endsBy === undefined ? byTicks : Math.min(byTicks, l.endsBy);
+    return l.ticksPaidToHost > 0 && now < bound + TICKING_GRACE_MS;
   });
 }
 

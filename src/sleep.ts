@@ -93,6 +93,23 @@ export function reschedule(l: Lease, schedule: SleepRequest): Lease {
   return { ...l, sleep: { ...kept, ...scheduleOf(schedule) } };
 }
 
+/**
+ * The latest moment this lease can still run, from a host answer read at `now`: asleep, or awake with no
+ * schedule, its paidThrough (waking only brings the end nearer, and sleeping again is asked through the
+ * door, which sees the new answer); awake between sleeps of a repeating schedule, its paidThrough
+ * stretched from the moment it sleeps again. Undefined when the answer names no paidThrough.
+ */
+export function endsBy(l: Pick<Lease, 'paidThrough' | 'sleep'>, now: number): number | undefined {
+  const through = l.paidThrough;
+  if (through === undefined || !Number.isSafeInteger(through) || through <= 0) return undefined;
+  const s = l.sleep;
+  if (s == null || s.phase !== 'awake') return through;
+  const rate = s.hoursPerPaidHour;
+  if (!Number.isFinite(rate) || rate <= 0) return undefined;
+  const from = Math.max(now, s.sleepAt ?? now);
+  return through <= from ? through : from + (through - from) * rate;
+}
+
 /** Awake time left on a lease at the sleep rate, in ms. */
 export function awakeMsLeft(l: Lease, now: number): number {
   return Math.max(0, Math.floor(((l.paidThrough ?? now) - now) / hoursPerPaidHour(l)));

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { homeIdOf, homeJob, normalizeSshKeys } from './jobs.js';
 import { onTick } from './lease.js';
-import { asleep, fallAsleep, hoursPerPaidHour, nextWake, parseSleep, SLEEP_HOURS_PER_PAID_HOUR, ticksNeeded, withoutInterval, wokeUp } from './sleep.js';
+import { asleep, endsBy, fallAsleep, hoursPerPaidHour, nextWake, parseSleep, SLEEP_HOURS_PER_PAID_HOUR, ticksNeeded, withoutInterval, wokeUp } from './sleep.js';
 import type { Lease } from './types.js';
 
 const HOUR = 3_600_000;
@@ -84,4 +84,16 @@ test('ticksNeeded says how many more hours reach the first wake and its window',
   assert.equal(ticksNeeded(fallAsleep(home(), T0, { wakeAt: T0 + 34 * HOUR }), T0, HOUR), 0, '34 hours use 2 h 50: ten minutes are left');
   assert.equal(ticksNeeded(fallAsleep(home(), T0, { wakeAt: T0 + 24 * HOUR, everyMinutes: 1440, awakeMinutes: 120 }), T0, HOUR), 1);
   assert.equal(ticksNeeded(fallAsleep(home(), T0), T0, HOUR), 0, 'no wake time, nothing to reach');
+});
+
+test('endsBy: a host answer bounds the end, stretched only by a schedule it names', () => {
+  assert.equal(endsBy(home(), T0), T0 + 3 * HOUR, 'awake, no schedule: paidThrough is the end');
+  const down = fallAsleep(home(), T0);
+  assert.equal(endsBy(down, T0), T0 + 36 * HOUR, 'asleep: waking only brings the end nearer');
+  assert.equal(endsBy(wokeUp(down, T0 + 12 * HOUR), T0 + 12 * HOUR), T0 + 14 * HOUR, 'woken after an hour asleep of a month paid ahead, the bound is that month, not twelve');
+  const repeating = wokeUp(fallAsleep(home(), T0, { wakeAt: T0 + 2 * HOUR, everyMinutes: 60, awakeMinutes: 10 }), T0 + 2 * HOUR);
+  // Awake until T0+2h10m with paidThrough T0+4h50m: the 160 minutes after it sleeps again may last twelvefold.
+  assert.equal(endsBy(repeating, T0 + 2 * HOUR), T0 + 2 * HOUR + 10 * MIN + 160 * MIN * 12);
+  assert.equal(endsBy({ paidThrough: undefined }, T0), undefined, 'no paidThrough, no bound');
+  assert.equal(endsBy({ paidThrough: Number.NaN }, T0), undefined, 'a stranger host answer bounds nothing');
 });
