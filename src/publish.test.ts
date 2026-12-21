@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,6 +86,30 @@ test('REMOTE_SCRIPT: a charter-public that is a symlink is moved aside, not writ
   execFileSync('sh', ['-c', REMOTE_SCRIPT], { input: uploadOf([{ path: 'a', data: Buffer.from('a') }]), env: { PATH: process.env.PATH!, HOME: home } });
   assert.deepEqual(readdirSync(other), ['keep']);
   assert.equal(readFileSync(join(home, 'charter-public', 'a'), 'utf8'), 'a');
+});
+
+test('REMOTE_SCRIPT: two publishes to the same home at once each land whole, never mixed', async () => {
+  const home = tmp();
+  const run = (stdin: Buffer) => {
+    const child = spawn('sh', ['-c', REMOTE_SCRIPT], { env: { PATH: process.env.PATH!, HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
+    const done = new Promise<{ code: number | null; stderr: string }>((resolve) => child.on('close', (code) => resolve({ code, stderr })));
+    return { child, done, stdin };
+  };
+  const a = run(uploadOf([{ path: 'index.html', data: Buffer.from('a'.repeat(4000)) }, { path: 'only-a.html', data: Buffer.from('a') }]));
+  // A's upload is still arriving when B publishes to the same home in full.
+  a.child.stdin.write(a.stdin.subarray(0, 1024));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const b = run(uploadOf([{ path: 'index.html', data: Buffer.from('b'.repeat(4000)) }, { path: 'only-b.html', data: Buffer.from('b') }]));
+  b.child.stdin.end(b.stdin);
+  assert.equal((await b.done).code, 0);
+  a.child.stdin.end(a.stdin.subarray(1024));
+  const ra = await a.done;
+  assert.equal(ra.code, 0, ra.stderr);
+  // A swapped in last, so the site is A's upload whole: no file of B's beside it.
+  assert.equal(readFileSync(join(home, 'charter-public/index.html'), 'utf8'), 'a'.repeat(4000));
+  assert.deepEqual(readdirSync(join(home, 'charter-public')).sort(), ['index.html', 'only-a.html']);
 });
 
 function fakeIo(over: Partial<PublishIo> = {}) {

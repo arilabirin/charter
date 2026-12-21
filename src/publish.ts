@@ -132,18 +132,30 @@ export function uploadOf(files: SiteFile[]): Buffer {
 
 /**
  * Run in the home with the upload on stdin. It is unpacked beside the folder and swapped in whole, so a cut upload
- * changes nothing. What was published before stays in ~/.charter-public.old until the next publish.
+ * changes nothing. What was published before stays in ~/.charter-public.old until the next publish. Each upload
+ * unpacks into its own folder and only the swap is locked, so two publishes to the same home at once (an agent and
+ * a person, or a retry while the first ssh still runs) each land whole instead of deleting each other's upload.
  */
 export const REMOTE_SCRIPT = `set -eu
 umask 022
 cd "$HOME"
-rm -rf .${SITE_DIR}.new
-mkdir .${SITE_DIR}.new
-tar -xf - -C .${SITE_DIR}.new
-rm .${SITE_DIR}.new/${COMPLETE}
+new=$(mktemp -d .${SITE_DIR}.new.XXXXXX)
+held=0
+trap 'rm -rf "$new"; if [ "$held" = 1 ]; then rmdir .${SITE_DIR}.lock; fi' EXIT
+tar -xf - -C "$new"
+rm "$new/${COMPLETE}"
+tries=0
+while ! mkdir .${SITE_DIR}.lock 2>/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 30 ]; then echo "another publish to this home is still swapping its site in; nothing was changed" >&2; exit 1; fi
+  sleep 1
+done
+held=1
 rm -rf .${SITE_DIR}.old
 if [ -e ${SITE_DIR} ] || [ -L ${SITE_DIR} ]; then mv ${SITE_DIR} .${SITE_DIR}.old; fi
-mv .${SITE_DIR}.new ${SITE_DIR}`;
+mv "$new" ${SITE_DIR}
+rmdir .${SITE_DIR}.lock
+held=0`;
 
 export interface PublishIo {
   /** Runs `ssh` with these args and the upload on its stdin. */
