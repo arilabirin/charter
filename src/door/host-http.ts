@@ -95,6 +95,11 @@ export interface DoorPayer {
   /**
    * Whether a deposit signed for this host is still unconfirmed: neither the channel record nor the chain
    * shows it, and its authorization has not lapsed. Its amount is already counted in the door's capital.
+   * Pending deposits are kept in memory only, so false also answers for a deposit signed before a restart
+   * that has not landed yet and was never checked against the chain: callers that release counted capital
+   * on a false must run resyncAll before their first round (the door does at boot), and even then a
+   * pre-restart deposit still unlanded at that round is invisible until it lands or its authorization
+   * lapses (validBefore is at most DOOR_MAX_TIMEOUT_SECONDS out).
    */
   depositPending(hostId: string): Promise<boolean>;
   /**
